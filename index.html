@@ -44,6 +44,7 @@
         .btn-secondary:hover { background: #004080; color: #ffffff; }
         .btn-success { background: #28a745; color: #ffffff; border-color: #28a745; }
         .btn-success:hover { background: #218838; border-color: #218838; }
+        .btn:disabled { opacity: 0.6; cursor: not-allowed; }
         .alert { padding: 1rem; border-radius: 6px; margin: 1rem 0; font-weight: 500; }
         .alert-success { background: #d4edda; border: 2px solid #28a745; color: #155724; }
         .alert-error { background: #f8d7da; border: 2px solid #dc3545; color: #721c24; }
@@ -71,10 +72,26 @@
         .checkbox-group { display: flex; align-items: center; gap: 0.5rem; margin: 0.5rem 0; }
         .checkbox-group input { width: 18px; height: 18px; cursor: pointer; }
         .checkbox-group label { cursor: pointer; font-size: 14px; }
+        
+        /* Download Progress Styles */
+        .download-progress-overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0, 64, 128, 0.95); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 10000; }
+        .download-progress-container { background: #ffffff; padding: 40px 50px; border-radius: 12px; text-align: center; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3); min-width: 400px; }
+        .download-progress-title { font-size: 20px; font-weight: 700; color: #004080; margin-bottom: 20px; }
+        .download-progress-bar-container { background: #e7f3ff; border-radius: 25px; height: 30px; overflow: hidden; border: 2px solid #004080; margin-bottom: 15px; }
+        .download-progress-bar { background: linear-gradient(90deg, #004080, #0056b3, #28a745); height: 100%; width: 0%; border-radius: 25px; transition: width 0.1s ease-out; position: relative; }
+        .download-progress-bar::after { content: ''; position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: linear-gradient(90deg, transparent, rgba(255,255,255,0.3), transparent); animation: shimmer 1.5s infinite; }
+        @keyframes shimmer { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+        .download-progress-text { font-size: 16px; font-weight: 700; color: #004080; margin-bottom: 10px; }
+        .download-progress-details { font-size: 13px; color: #666; }
+        .download-checkmark { width: 60px; height: 60px; border-radius: 50%; background: #28a745; display: flex; align-items: center; justify-content: center; margin: 0 auto 20px; animation: scaleIn 0.3s ease; }
+        .download-checkmark svg { width: 30px; height: 30px; fill: #ffffff; }
+        @keyframes scaleIn { 0% { transform: scale(0); } 100% { transform: scale(1); } }
+        
         @media (max-width: 768px) { 
             body { padding: 10px; } 
             .content-inner { padding: 15px; } 
-            .page-header h1 { font-size: 20px; } 
+            .page-header h1 { font-size: 20px; }
+            .download-progress-container { min-width: 300px; padding: 30px; }
         }
     </style>
 </head>
@@ -83,6 +100,21 @@
     <div id="loadingOverlay" class="loading-overlay hidden">
         <div class="loading-spinner"></div>
         <div class="loading-text" id="loadingText">Processing...</div>
+    </div>
+
+    <!-- Download Progress Overlay -->
+    <div id="downloadProgressOverlay" class="download-progress-overlay hidden">
+        <div class="download-progress-container">
+            <div id="downloadCheckmark" class="download-checkmark hidden">
+                <svg viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>
+            </div>
+            <div class="download-progress-title" id="downloadTitle">Preparing Download...</div>
+            <div class="download-progress-bar-container" id="progressBarContainer">
+                <div class="download-progress-bar" id="downloadProgressBar"></div>
+            </div>
+            <div class="download-progress-text" id="downloadProgressText">0%</div>
+            <div class="download-progress-details" id="downloadProgressDetails">Initializing...</div>
+        </div>
     </div>
 
     <div class="page-container">
@@ -150,7 +182,7 @@
                                 <li>Preserves all attributes</li>
                                 <li>Maintains geometry accuracy</li>
                                 <li>Preview before download</li>
-                                <li>Optional formatting (pretty print)</li>
+                                <li>Fast download with progress</li>
                             </ul>
                         </div>
                     </div>
@@ -174,20 +206,20 @@
                         </div>
 
                         <div class="checkbox-group">
-                            <input type="checkbox" id="prettyPrint" checked>
-                            <label for="prettyPrint">Pretty print (formatted JSON - larger file size)</label>
+                            <input type="checkbox" id="prettyPrint">
+                            <label for="prettyPrint">Pretty print (formatted JSON - larger file size, slower)</label>
                         </div>
                     </div>
 
                     <div class="config-card">
-                        <h4>GeoJSON Preview (First 50 Features)</h4>
+                        <h4>GeoJSON Preview (First 2 Features)</h4>
                         <div class="preview-box">
                             <pre id="previewContent"></pre>
                         </div>
                     </div>
 
                     <div style="text-align: center; margin: 1.5rem 0;">
-                        <button class="btn btn-success" onclick="downloadGeoJSON()">Download GeoJSON</button>
+                        <button class="btn btn-success" id="downloadBtn" onclick="downloadGeoJSON()">Download GeoJSON</button>
                         <button class="btn btn-secondary" onclick="resetApplication()">Convert Another File</button>
                     </div>
                 </div>
@@ -204,6 +236,7 @@
     <script>
         let geojsonData = null;
         let fileName = 'output';
+        let cachedJsonString = null;
 
         // File input handler
         document.getElementById('fileInput').addEventListener('change', handleFileUpload);
@@ -249,6 +282,11 @@
                     throw new Error('Invalid shapefile - no features found');
                 }
 
+                // Pre-cache the JSON string for faster download (minified by default)
+                showLoading('Preparing data...');
+                await new Promise(resolve => setTimeout(resolve, 10)); // Allow UI update
+                cachedJsonString = JSON.stringify(geojsonData);
+
                 hideLoading();
                 displayResults();
 
@@ -270,9 +308,8 @@
             // Get attribute count
             const attrCount = features[0]?.properties ? Object.keys(features[0].properties).length : 0;
             
-            // Calculate approximate file size
-            const jsonStr = JSON.stringify(geojsonData);
-            const fileSizeKB = Math.round(jsonStr.length / 1024);
+            // Calculate file size from cached string
+            const fileSizeKB = Math.round(cachedJsonString.length / 1024);
             const fileSizeMB = (fileSizeKB / 1024).toFixed(2);
 
             // Stats
@@ -295,10 +332,10 @@
                 </div>
             `;
 
-            // Preview (first 50 features)
+            // Preview (first 2 features only)
             const previewData = {
                 type: 'FeatureCollection',
-                features: features.slice(0, 50)
+                features: features.slice(0, 2)
             };
             document.getElementById('previewContent').textContent = JSON.stringify(previewData, null, 2);
 
@@ -309,7 +346,7 @@
             showAlert(`Successfully converted! ${featureCount} features found.`, 'success');
         }
 
-        function downloadGeoJSON() {
+        async function downloadGeoJSON() {
             if (!geojsonData) {
                 showAlert('No data to download', 'error');
                 return;
@@ -317,29 +354,132 @@
 
             const outputName = document.getElementById('outputFileName').value || 'output';
             const prettyPrint = document.getElementById('prettyPrint').checked;
+            
+            // Disable download button
+            const downloadBtn = document.getElementById('downloadBtn');
+            downloadBtn.disabled = true;
 
-            const jsonStr = prettyPrint 
-                ? JSON.stringify(geojsonData, null, 2) 
-                : JSON.stringify(geojsonData);
+            // Show progress overlay
+            showDownloadProgress();
 
-            const blob = new Blob([jsonStr], { type: 'application/geo+json' });
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = outputName + '.geojson';
-            document.body.appendChild(link);
-            link.click();
-            document.body.removeChild(link);
-            URL.revokeObjectURL(url);
+            try {
+                let jsonStr;
+                
+                if (prettyPrint) {
+                    // Pretty print requires re-stringifying
+                    updateDownloadProgress(10, 'Formatting JSON...');
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    
+                    // Process in chunks for large files to keep UI responsive
+                    jsonStr = await formatJsonWithProgress(geojsonData);
+                } else {
+                    // Use cached minified string
+                    updateDownloadProgress(30, 'Using cached data...');
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    jsonStr = cachedJsonString;
+                }
 
-            showAlert('GeoJSON downloaded successfully!', 'success');
+                updateDownloadProgress(60, 'Creating file...');
+                await new Promise(resolve => setTimeout(resolve, 100));
+
+                // Create blob
+                const blob = new Blob([jsonStr], { type: 'application/geo+json' });
+                
+                updateDownloadProgress(80, 'Preparing download...');
+                await new Promise(resolve => setTimeout(resolve, 100));
+
+                // Create download link
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = outputName + '.geojson';
+                
+                updateDownloadProgress(95, 'Starting download...');
+                await new Promise(resolve => setTimeout(resolve, 100));
+
+                // Trigger download
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                
+                // Clean up
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+                // Show completion
+                completeDownloadProgress(jsonStr.length);
+
+            } catch (error) {
+                hideDownloadProgress();
+                showAlert('Error during download: ' + error.message, 'error');
+                console.error(error);
+            } finally {
+                downloadBtn.disabled = false;
+            }
+        }
+
+        async function formatJsonWithProgress(data) {
+            return new Promise((resolve) => {
+                // Use setTimeout to allow UI updates
+                setTimeout(() => {
+                    updateDownloadProgress(30, 'Formatting JSON (this may take a moment)...');
+                    setTimeout(() => {
+                        const formatted = JSON.stringify(data, null, 2);
+                        updateDownloadProgress(50, 'JSON formatted...');
+                        resolve(formatted);
+                    }, 50);
+                }, 50);
+            });
+        }
+
+        function showDownloadProgress() {
+            document.getElementById('downloadProgressOverlay').classList.remove('hidden');
+            document.getElementById('downloadCheckmark').classList.add('hidden');
+            document.getElementById('progressBarContainer').classList.remove('hidden');
+            document.getElementById('downloadProgressBar').style.width = '0%';
+            document.getElementById('downloadProgressText').textContent = '0%';
+            document.getElementById('downloadTitle').textContent = 'Preparing Download...';
+            document.getElementById('downloadProgressDetails').textContent = 'Initializing...';
+        }
+
+        function updateDownloadProgress(percent, details) {
+            document.getElementById('downloadProgressBar').style.width = percent + '%';
+            document.getElementById('downloadProgressText').textContent = percent + '%';
+            document.getElementById('downloadProgressDetails').textContent = details;
+        }
+
+        function completeDownloadProgress(fileSize) {
+            document.getElementById('downloadProgressBar').style.width = '100%';
+            document.getElementById('downloadProgressText').textContent = '100%';
+            document.getElementById('downloadProgressDetails').textContent = 'Download complete!';
+            
+            setTimeout(() => {
+                document.getElementById('progressBarContainer').classList.add('hidden');
+                document.getElementById('downloadCheckmark').classList.remove('hidden');
+                document.getElementById('downloadTitle').textContent = 'Download Complete!';
+                
+                const fileSizeKB = Math.round(fileSize / 1024);
+                const fileSizeMB = (fileSizeKB / 1024).toFixed(2);
+                const sizeText = fileSizeKB > 1024 ? fileSizeMB + ' MB' : fileSizeKB + ' KB';
+                document.getElementById('downloadProgressDetails').textContent = `File size: ${sizeText}`;
+                
+                setTimeout(() => {
+                    hideDownloadProgress();
+                    showAlert('GeoJSON downloaded successfully!', 'success');
+                }, 1500);
+            }, 500);
+        }
+
+        function hideDownloadProgress() {
+            document.getElementById('downloadProgressOverlay').classList.add('hidden');
         }
 
         function resetApplication() {
             geojsonData = null;
             fileName = 'output';
+            cachedJsonString = null;
             document.getElementById('fileInput').value = '';
             document.getElementById('outputFileName').value = 'output';
+            document.getElementById('prettyPrint').checked = false;
             document.getElementById('uploadSection').classList.remove('hidden');
             document.getElementById('resultsSection').classList.add('hidden');
             document.getElementById('alertContainer').innerHTML = '';
